@@ -53,7 +53,7 @@ export async function uploadFile(
   path: string, 
   file: Buffer | File,
   options?: { contentType?: string }
-): Promise<string> {
+): Promise<{ path: string; publicUrl?: string }> {
   const { data, error } = await supabaseAdmin.storage
     .from(bucket)
     .upload(path, file, {
@@ -65,7 +65,22 @@ export async function uploadFile(
     throw new Error(`Failed to upload file: ${error.message}`);
   }
   
-  return getPublicUrl(bucket, data.path);
+  // For public buckets (like covers), also return the public URL
+  // For private buckets (like audio), only return the storage path
+  const result: { path: string; publicUrl?: string } = { path: data.path };
+  
+  // Check if bucket is public by attempting to get public URL
+  try {
+    const bucketInfo = await supabaseAdmin.storage.getBucket(bucket);
+    if (bucketInfo.data?.public) {
+      result.publicUrl = getPublicUrl(bucket, data.path);
+    }
+  } catch (error) {
+    // If we can't determine bucket publicity, assume private for security
+    console.log(`Could not determine bucket publicity for ${bucket}, treating as private`);
+  }
+  
+  return result;
 }
 
 // Initialize storage buckets if they don't exist
@@ -81,6 +96,20 @@ export async function initializeStorageBuckets(): Promise<void> {
         allowedMimeTypes: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg']
       });
       console.log('✅ Created audio-files bucket (private)');
+    } else {
+      // Migration: Ensure existing audio bucket is private for security
+      const audioBucket = audioBuckets?.find(bucket => bucket.name === STORAGE_BUCKETS.AUDIO);
+      if (audioBucket?.public) {
+        try {
+          await supabaseAdmin.storage.updateBucket(STORAGE_BUCKETS.AUDIO, {
+            public: false,
+            allowedMimeTypes: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg']
+          });
+          console.log('🔒 Migrated audio-files bucket to private for security');
+        } catch (updateError) {
+          console.warn('⚠️ Could not automatically migrate audio bucket to private. Manual intervention required:', updateError);
+        }
+      }
     }
     
     // Check and create covers bucket  

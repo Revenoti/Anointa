@@ -280,17 +280,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.status(403).json({ message: "Premium subscription required" });
     }
 
-    if (user.downloadsUsed >= 10) {
-      return res.status(403).json({ message: "Monthly download limit reached" });
-    }
-
     try {
+      // Check current month download count from database (more accurate than user.downloadsUsed)
+      const currentDownloads = await storage.getDownloadCount(user.id);
+      if (currentDownloads >= 10) {
+        return res.status(403).json({ 
+          message: "Monthly download limit reached", 
+          downloadsUsed: currentDownloads,
+          limit: 10 
+        });
+      }
+
       const track = await storage.getTrack(trackId);
       if (!track) {
         return res.status(404).json({ message: "Track not found" });
       }
 
-      // Record the download
+      // Record the download first to enforce quota
       await storage.recordDownload({ userId: user.id, trackId });
 
       // Generate a signed URL for secure download
@@ -315,8 +321,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get streaming URL for track
-  app.get("/api/tracks/:id/stream", async (req, res) => {
+  // Get streaming URL for track (requires authentication for full streams)
+  app.get("/api/tracks/:id/stream", authenticateToken, async (req: any, res) => {
+    try {
+      const trackId = req.params.id;
+      const track = await storage.getTrack(trackId);
+      
+      if (!track) {
+        return res.status(404).json({ message: "Track not found" });
+      }
+
+      const user = req.user;
+      let streamUrl: string;
+      let streamType = 'full';
+      
+      if (track.audioStoragePath) {
+        // Generate signed URL for streaming with reduced expiry for security
+        try {
+          streamUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 600); // 10 minutes for security
+        } catch (error) {
+          console.error('Failed to create streaming URL:', error);
+          return res.status(500).json({ message: "Unable to generate streaming URL" });
+        }
+      } else {
+        // External URL, return directly
+        streamUrl = track.audioUrl;
+      }
+      
+      res.json({ streamUrl, streamType, expiresIn: 600 });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get preview URL for track (public, 20-second preview only)
+  app.get("/api/tracks/:id/preview", async (req, res) => {
     try {
       const trackId = req.params.id;
       const track = await storage.getTrack(trackId);
@@ -328,19 +367,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let streamUrl: string;
       
       if (track.audioStoragePath) {
-        // Generate signed URL for streaming (shorter expiry for security)
+        // Generate signed URL for preview streaming
         try {
-          streamUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 1800); // 30 minutes
+          streamUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 300); // 5 minutes for preview
         } catch (error) {
-          console.error('Failed to create streaming URL:', error);
-          return res.status(500).json({ message: "Unable to generate streaming URL" });
+          console.error('Failed to create preview URL:', error);
+          return res.status(500).json({ message: "Unable to generate preview URL" });
         }
       } else {
         // External URL, return directly
         streamUrl = track.audioUrl;
       }
       
-      res.json({ streamUrl });
+      res.json({ streamUrl, streamType: 'preview', maxDuration: 20, expiresIn: 300 });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -514,14 +553,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         audioStoragePath = filePath;
         
         try {
-          await uploadFile(
+          const uploadResult = await uploadFile(
             STORAGE_BUCKETS.AUDIO,
             filePath,
             req.file.buffer,
             { contentType: req.file.mimetype }
           );
-          // Use a placeholder URL for audioUrl field
-          audioUrl = `supabase://${STORAGE_BUCKETS.AUDIO}/${filePath}`;
+          // Use a placeholder URL for audioUrl field (since we use audioStoragePath for actual access)
+          audioUrl = `supabase://${STORAGE_BUCKETS.AUDIO}/${uploadResult.path}`;
         } catch (error) {
           return res.status(500).json({ message: "Failed to upload audio file" });
         }
