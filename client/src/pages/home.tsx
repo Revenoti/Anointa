@@ -4,335 +4,419 @@ import { useAuth } from '@/hooks/use-auth';
 import { TrackCard } from '@/components/track-card';
 import { AuthModal } from '@/components/auth-modal';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { TrackWithDetails } from '@shared/schema';
 import { apiCall } from '@/lib/supabase';
-import { Play, Headphones, Music, Infinity, Download, ArrowRight, Check, Crown } from 'lucide-react';
+import AnointaLogo from '@assets/anointa-logo3_1757736495435.png';
+import { 
+  Play, 
+  Search, 
+  Home, 
+  Music, 
+  Heart, 
+  PlayCircle,
+  Plus,
+  Library,
+  Clock,
+  TrendingUp,
+  User,
+  Download,
+  Headphones,
+  Crown,
+  ChevronLeft,
+  ChevronRight,
+  Settings
+} from 'lucide-react';
 
-export default function Home() {
+export default function StreamingHome() {
   const { user } = useAuth();
   const [featuredTracks, setFeaturedTracks] = useState<TrackWithDetails[]>([]);
+  const [trendingTracks, setTrendingTracks] = useState<TrackWithDetails[]>([]);
+  const [latestTracks, setLatestTracks] = useState<TrackWithDetails[]>([]);
+  const [artists, setArtists] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    const fetchFeaturedTracks = async () => {
+    const fetchData = async () => {
       try {
-        const tracks = await apiCall('/api/tracks/featured?limit=8');
-        setFeaturedTracks(tracks);
+        const [featured, latest] = await Promise.all([
+          apiCall('/api/tracks/featured?limit=6'),
+          apiCall('/api/tracks?limit=8')
+        ]);
+        
+        setFeaturedTracks(featured);
+        setTrendingTracks(featured.slice(0, 4)); // Use featured as trending for now
+        setLatestTracks(latest);
+        
+        // Extract unique artists from tracks
+        const uniqueArtists = Array.from(
+          new Map(featured.map(track => [track.artist.id, track.artist])).values()
+        ).slice(0, 7);
+        setArtists(uniqueArtists);
       } catch (error) {
-        console.error('Failed to fetch featured tracks:', error);
+        console.error('Failed to fetch data:', error);
       } finally {
         setIsLoading(false);
       }
     };
 
-    fetchFeaturedTracks();
+    fetchData();
   }, []);
 
-  const handleGetStarted = () => {
-    if (user) {
-      // User is already logged in, redirect to dashboard
-      window.location.href = '/dashboard';
-    } else {
+  const handleAuthAction = () => {
+    if (!user) {
       setAuthModalOpen(true);
     }
   };
 
+  const getGreeting = () => {
+    const hour = new Date().getHours();
+    if (hour < 12) return 'Good morning';
+    if (hour < 18) return 'Good afternoon';
+    return 'Good evening';
+  };
+
   return (
-    <div className="min-h-screen">
-      {/* Hero Section */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-background via-card to-accent">
-        <div className="absolute inset-0 bg-grid-pattern opacity-5"></div>
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 lg:py-32">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-            <div className="text-center lg:text-left">
-              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-playfair font-bold leading-tight mb-6">
-                <span className="gradient-gold">Elevate Your Spirit</span><br />
-                <span className="text-foreground">with Gospel Music</span>
-              </h1>
-              <p className="text-lg sm:text-xl text-muted-foreground mb-8 max-w-2xl">
-                Discover the world's most uplifting gospel music collection. Stream unlimited tracks, preview any song, and take your favorites with you.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start">
-                <Button
-                  size="lg"
-                  className="px-8 py-4 text-lg font-semibold"
-                  onClick={handleGetStarted}
-                  data-testid="hero-start-listening-button"
-                >
-                  <Play className="h-5 w-5 mr-2" />
-                  Start Listening Free
-                </Button>
-                <Link href="/subscribe">
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    className="px-8 py-4 text-lg font-semibold"
-                    data-testid="hero-try-premium-button"
-                  >
-                    <Headphones className="h-5 w-5 mr-2" />
-                    Try Premium
-                  </Button>
-                </Link>
+    <div className="flex h-screen bg-black text-white overflow-hidden">
+      {/* Left Sidebar - Spotify Style */}
+      <div className="w-64 bg-black border-r border-gray-800 flex flex-col">
+        {/* Logo */}
+        <div className="p-6 border-b border-gray-800">
+          <Link href="/">
+            <div className="flex items-center space-x-3 cursor-pointer group">
+              <img 
+                src={AnointaLogo} 
+                alt="Anointa" 
+                className="w-10 h-10 rounded-lg group-hover:scale-105 transition-transform"
+              />
+              <span className="text-xl font-bold text-white group-hover:text-yellow-400 transition-colors">
+                Anointa
+              </span>
+            </div>
+          </Link>
+        </div>
+
+        {/* Navigation */}
+        <div className="flex-1 p-4">
+          <nav className="space-y-2">
+            <Link href="/">
+              <div className="flex items-center space-x-3 px-3 py-2 rounded-lg bg-gray-800 text-white cursor-pointer" data-testid="nav-home">
+                <Home className="h-5 w-5" />
+                <span className="font-medium">Home</span>
               </div>
-              <div className="flex items-center justify-center lg:justify-start space-x-8 mt-8 text-sm text-muted-foreground">
-                <div className="flex items-center">
-                  <Music className="h-4 w-4 text-secondary mr-2" />
-                  <span>20-second previews</span>
+            </Link>
+            
+            <div 
+              className="flex items-center space-x-3 px-3 py-2 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer transition-colors"
+              onClick={() => setSearchQuery('')}
+              data-testid="nav-search"
+            >
+              <Search className="h-5 w-5" />
+              <span>Search</span>
+            </div>
+
+            {user ? (
+              <>
+                <Link href="/dashboard">
+                  <div className="flex items-center space-x-3 px-3 py-2 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer transition-colors" data-testid="nav-library">
+                    <Library className="h-5 w-5" />
+                    <span>Your Library</span>
+                  </div>
+                </Link>
+                
+                <div className="mt-6 mb-4">
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-sm font-semibold text-gray-400 uppercase tracking-wider">Your Music</span>
+                    <Plus className="h-4 w-4 text-gray-400 cursor-pointer hover:text-white" />
+                  </div>
                 </div>
-                <div className="flex items-center">
-                  <Infinity className="h-4 w-4 text-secondary mr-2" />
-                  <span>Unlimited streaming</span>
+                
+                <Link href="/favorites">
+                  <div className="flex items-center space-x-3 px-3 py-2 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer transition-colors" data-testid="nav-favorites">
+                    <Heart className="h-5 w-5" />
+                    <span>Liked Songs</span>
+                  </div>
+                </Link>
+                
+                <Link href="/playlists">
+                  <div className="flex items-center space-x-3 px-3 py-2 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer transition-colors" data-testid="nav-playlists">
+                    <Music className="h-5 w-5" />
+                    <span>Playlists</span>
+                  </div>
+                </Link>
+              </>
+            ) : (
+              <>
+                <div className="mt-6 p-4 bg-gray-900 rounded-lg">
+                  <h3 className="font-semibold mb-2 text-white">Create your first playlist</h3>
+                  <p className="text-sm text-gray-400 mb-3">It's easy, we'll help you</p>
+                  <Button 
+                    className="w-full bg-white text-black hover:bg-gray-200 font-semibold"
+                    onClick={handleAuthAction}
+                    data-testid="sidebar-create-playlist"
+                  >
+                    Create playlist
+                  </Button>
                 </div>
-                <div className="flex items-center">
-                  <Download className="h-4 w-4 text-secondary mr-2" />
-                  <span>Premium downloads</span>
+
+                <div className="mt-4 p-4 bg-gray-900 rounded-lg">
+                  <h3 className="font-semibold mb-2 text-white">Let's find some gospel music</h3>
+                  <p className="text-sm text-gray-400 mb-3">We'll keep you updated on new releases</p>
+                  <Button 
+                    className="w-full bg-white text-black hover:bg-gray-200 font-semibold"
+                    onClick={handleAuthAction}
+                    data-testid="sidebar-browse-music"
+                  >
+                    Browse music
+                  </Button>
                 </div>
+              </>
+            )}
+          </nav>
+        </div>
+
+        {/* Bottom CTA for non-users */}
+        {!user && (
+          <div className="p-4 border-t border-gray-800">
+            <div className="bg-gradient-to-r from-yellow-600 to-yellow-500 rounded-lg p-4 text-center">
+              <div className="flex items-center justify-center mb-2">
+                <img src={AnointaLogo} alt="Anointa" className="w-6 h-6 mr-2" />
+                <h4 className="font-semibold text-black">Preview of Anointa</h4>
+              </div>
+              <p className="text-xs text-black/80 mb-3">Sign up to get unlimited songs and gospel music. No credit card needed.</p>
+              <Button 
+                className="w-full bg-black text-white hover:bg-gray-900 text-sm font-semibold"
+                onClick={handleAuthAction}
+                data-testid="sidebar-signup-free"
+              >
+                Sign up free
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main Content Area */}
+      <div className="flex-1 overflow-y-auto bg-gradient-to-b from-gray-900 to-black">
+        {/* Top Bar */}
+        <div className="sticky top-0 bg-gray-900/95 backdrop-blur-md z-10 p-4 border-b border-gray-800">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-4">
+              <div className="flex items-center space-x-2">
+                <button className="w-8 h-8 bg-gray-800 rounded-full flex items-center justify-center hover:bg-gray-700">
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button className="w-8 h-8 bg-gray-800 rounded-full flex items-center justify-center hover:bg-gray-700">
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              
+              <div className="relative max-w-sm">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+                <Input
+                  placeholder="What do you want to play?"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-10 bg-gray-800 border-gray-700 text-white placeholder-gray-400 focus:bg-gray-700"
+                  data-testid="search-input"
+                />
               </div>
             </div>
             
-            <div className="relative">
-              <div className="grid grid-cols-2 gap-4 max-w-md mx-auto">
-                {/* Hero album art grid */}
-                <div className="group relative">
-                  <img 
-                    src="https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&h=300" 
-                    alt="Gospel album cover"
-                    className="w-full h-32 sm:h-40 object-cover rounded-xl shadow-lg transition-transform duration-300 group-hover:scale-105"
-                  />
+            <div className="flex items-center space-x-4">
+              {user ? (
+                <div className="flex items-center space-x-3">
+                  <Link href="/subscribe">
+                    <Button variant="outline" size="sm" className="border-gray-600 text-gray-300 hover:bg-gray-800">
+                      <Crown className="h-4 w-4 mr-2" />
+                      Explore Premium
+                    </Button>
+                  </Link>
+                  <div className="w-8 h-8 bg-gray-700 rounded-full flex items-center justify-center cursor-pointer hover:bg-gray-600" data-testid="user-menu">
+                    <User className="h-4 w-4" />
+                  </div>
                 </div>
-                <div className="group relative mt-8">
-                  <img 
-                    src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&h=300" 
-                    alt="Church interior"
-                    className="w-full h-32 sm:h-40 object-cover rounded-xl shadow-lg transition-transform duration-300 group-hover:scale-105"
-                  />
+              ) : (
+                <div className="flex items-center space-x-3">
+                  <Button variant="ghost" size="sm" onClick={handleAuthAction} className="text-gray-300 hover:text-white">
+                    Sign up
+                  </Button>
+                  <Button size="sm" onClick={handleAuthAction} className="bg-white text-black hover:bg-gray-200" data-testid="top-login-button">
+                    Log in
+                  </Button>
                 </div>
-                <div className="group relative -mt-4">
-                  <img 
-                    src="https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&h=300" 
-                    alt="Gospel choir"
-                    className="w-full h-32 sm:h-40 object-cover rounded-xl shadow-lg transition-transform duration-300 group-hover:scale-105"
-                  />
-                </div>
-                <div className="group relative">
-                  <img 
-                    src="https://images.unsplash.com/photo-1438232992991-995b7058bbb3?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&h=300" 
-                    alt="Cross at sunset"
-                    className="w-full h-32 sm:h-40 object-cover rounded-xl shadow-lg transition-transform duration-300 group-hover:scale-105"
-                  />
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
-      </section>
 
-      {/* Featured Tracks Section */}
-      <section className="py-20 bg-card">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl sm:text-4xl font-playfair font-bold text-foreground mb-4">
-              Featured Gospel Tracks
-            </h2>
-            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              Discover uplifting gospel music from renowned artists. Preview any track for 20 seconds or sign up to stream in full.
-            </p>
-          </div>
-
-          {isLoading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {Array.from({ length: 8 }).map((_, index) => (
-                <div key={index} className="bg-background border border-border rounded-xl p-6 animate-pulse">
-                  <div className="w-full h-48 bg-muted rounded-lg mb-4"></div>
-                  <div className="h-4 bg-muted rounded mb-2"></div>
-                  <div className="h-3 bg-muted rounded mb-2 w-3/4"></div>
-                  <div className="h-3 bg-muted rounded mb-4 w-1/2"></div>
-                  <div className="flex items-center justify-between">
-                    <div className="w-10 h-10 bg-muted rounded-full"></div>
-                    <div className="h-3 bg-muted rounded w-8"></div>
+        {/* Main Content */}
+        <div className="p-6 space-y-8">
+          {/* Good afternoon/Welcome section */}
+          <div>
+            <h1 className="text-3xl font-bold mb-6">
+              {user ? `${getGreeting()}` : 'Welcome to Anointa'}
+            </h1>
+            
+            {/* Quick access grid - similar to Spotify's recently played */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {featuredTracks.slice(0, 6).map((track, index) => (
+                <div 
+                  key={track.id}
+                  className="group bg-gray-800/50 hover:bg-gray-700/50 rounded-lg flex items-center overflow-hidden cursor-pointer transition-colors"
+                  data-testid={`quick-access-track-${index}`}
+                >
+                  <img 
+                    src={track.album?.coverUrl || 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=80&h=80&fit=crop'} 
+                    alt={track.title}
+                    className="w-16 h-16 object-cover"
+                  />
+                  <div className="flex-1 px-4 min-w-0">
+                    <p className="font-medium truncate text-white">{track.title}</p>
+                  </div>
+                  <div className="opacity-0 group-hover:opacity-100 transition-opacity pr-4">
+                    <PlayCircle className="h-8 w-8 text-green-500 hover:text-green-400" />
                   </div>
                 </div>
               ))}
             </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
-                {featuredTracks.map((track) => (
-                  <TrackCard
-                    key={track.id}
-                    track={track}
-                    showDownload={false}
-                  />
-                ))}
-              </div>
-
-              <div className="text-center">
-                <Link href={user ? "/dashboard" : "/auth"}>
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    className="px-8 py-3"
-                    data-testid="browse-library-button"
-                  >
-                    Browse Full Library
-                    <ArrowRight className="h-4 w-4 ml-2" />
-                  </Button>
-                </Link>
-              </div>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* Pricing Section */}
-      <section className="py-20 bg-background">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl sm:text-4xl font-playfair font-bold text-foreground mb-4">
-              Choose Your Plan
-            </h2>
-            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              Start with free unlimited streaming, or upgrade to Premium for downloads and exclusive features.
-            </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto">
-            {/* Free Plan */}
-            <div className="bg-card border border-border rounded-2xl p-8 transition-all duration-300 hover:shadow-lg">
-              <div className="text-center mb-8">
-                <h3 className="text-2xl font-playfair font-bold text-foreground mb-2">Free</h3>
-                <div className="text-4xl font-bold text-foreground mb-4">
-                  $0<span className="text-lg font-normal text-muted-foreground">/month</span>
-                </div>
-                <p className="text-muted-foreground">Perfect for discovering gospel music</p>
+          {/* Trending Songs Section */}
+          <div>
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center space-x-3">
+                <TrendingUp className="h-6 w-6 text-green-500" />
+                <h2 className="text-2xl font-bold">Trending songs</h2>
               </div>
-              <ul className="space-y-4 mb-8">
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>20-second previews without signup</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>Unlimited full streaming after signup</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>Create playlists & mark favorites</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>Mobile-responsive web player</span>
-                </li>
-              </ul>
-              <Button
-                className="w-full"
-                variant="outline"
-                onClick={handleGetStarted}
-                data-testid="free-plan-button"
-              >
-                Get Started Free
+              <Button variant="ghost" size="sm" className="text-gray-400 hover:text-white" data-testid="trending-show-all">
+                Show all
               </Button>
             </div>
-
-            {/* Premium Plan */}
-            <div className="bg-card border-2 border-primary rounded-2xl p-8 relative premium-glow transition-all duration-300">
-              <div className="absolute -top-4 left-1/2 transform -translate-x-1/2">
-                <span className="bg-primary text-primary-foreground px-4 py-2 rounded-full text-sm font-semibold flex items-center">
-                  <Crown className="h-4 w-4 mr-1" />
-                  Most Popular
-                </span>
-              </div>
-              <div className="text-center mb-8">
-                <h3 className="text-2xl font-playfair font-bold text-foreground mb-2">Premium</h3>
-                <div className="text-4xl font-bold text-foreground mb-4">
-                  $9.99<span className="text-lg font-normal text-muted-foreground">/month</span>
+            
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+              {trendingTracks.map((track) => (
+                <div key={track.id} className="group cursor-pointer" data-testid={`trending-track-${track.id}`}>
+                  <div className="relative mb-3">
+                    <img 
+                      src={track.album?.coverUrl || 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=200&h=200&fit=crop'} 
+                      alt={track.title}
+                      className="w-full aspect-square object-cover rounded-lg shadow-lg group-hover:shadow-xl transition-shadow"
+                    />
+                    <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 rounded-lg transition-opacity flex items-center justify-center">
+                      <PlayCircle className="h-12 w-12 text-green-500 opacity-0 group-hover:opacity-100 transition-opacity hover:text-green-400" />
+                    </div>
+                  </div>
+                  <h3 className="font-medium text-sm truncate mb-1 text-white">{track.title}</h3>
+                  <p className="text-xs text-gray-400 truncate">{track.artist.name}</p>
                 </div>
-                <p className="text-muted-foreground">Full gospel music experience</p>
+              ))}
+            </div>
+          </div>
+
+          {/* Popular Artists Section */}
+          <div>
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-2xl font-bold">Popular artists</h2>
+              <Button variant="ghost" size="sm" className="text-gray-400 hover:text-white" data-testid="artists-show-all">
+                Show all
+              </Button>
+            </div>
+            
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-4">
+              {artists.map((artist) => (
+                <div key={artist.id} className="group cursor-pointer text-center" data-testid={`artist-${artist.id}`}>
+                  <div className="relative mb-3">
+                    <img 
+                      src={artist.imageUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&h=150&fit=crop&crop=face'} 
+                      alt={artist.name}
+                      className="w-full aspect-square object-cover rounded-full shadow-lg group-hover:shadow-xl transition-shadow mx-auto"
+                    />
+                    <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 rounded-full transition-opacity flex items-center justify-center">
+                      <PlayCircle className="h-10 w-10 text-green-500 opacity-0 group-hover:opacity-100 transition-opacity hover:text-green-400" />
+                    </div>
+                  </div>
+                  <h3 className="font-medium text-sm truncate text-white">{artist.name}</h3>
+                  <p className="text-xs text-gray-400">Artist</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Latest Songs Section */}
+          <div>
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center space-x-3">
+                <Clock className="h-6 w-6 text-blue-500" />
+                <h2 className="text-2xl font-bold">Latest Songs</h2>
               </div>
-              <ul className="space-y-4 mb-8">
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>Everything in Free plan</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>10 MP3 downloads per month</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>High-quality audio streaming</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>Offline listening capability</span>
-                </li>
-                <li className="flex items-center">
-                  <Check className="h-5 w-5 text-secondary mr-3" />
-                  <span>Priority customer support</span>
-                </li>
-              </ul>
-              <Link href="/subscribe">
-                <Button className="w-full" data-testid="premium-plan-button">
-                  Start Premium Trial
+              <Link href={user ? "/dashboard" : "/auth"}>
+                <Button variant="ghost" size="sm" className="text-gray-400 hover:text-white" data-testid="latest-show-all">
+                  Show all
                 </Button>
               </Link>
             </div>
+            
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {latestTracks.slice(0, 4).map((track) => (
+                <div key={track.id} className="group bg-gray-800/30 hover:bg-gray-800/50 rounded-lg p-4 cursor-pointer transition-colors" data-testid={`latest-track-${track.id}`}>
+                  <div className="relative mb-4">
+                    <img 
+                      src={track.album?.coverUrl || 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=200&h=200&fit=crop'} 
+                      alt={track.title}
+                      className="w-full aspect-square object-cover rounded-lg"
+                    />
+                    <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 rounded-lg transition-opacity flex items-center justify-center">
+                      <PlayCircle className="h-12 w-12 text-green-500 opacity-0 group-hover:opacity-100 transition-opacity hover:text-green-400" />
+                    </div>
+                  </div>
+                  <h3 className="font-medium truncate mb-1 text-white">{track.title}</h3>
+                  <p className="text-sm text-gray-400 truncate mb-2">{track.artist.name}</p>
+                  <p className="text-xs text-gray-500">{track.album?.title || 'Single'}</p>
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="text-center mt-12 text-muted-foreground text-sm">
-            <p>All plans include 30-day money-back guarantee • Cancel anytime • Powered by Stripe</p>
-          </div>
+          {/* Call to Action for non-authenticated users */}
+          {!user && (
+            <div className="bg-gradient-to-r from-yellow-600 to-yellow-500 rounded-lg p-8 text-center">
+              <div className="max-w-2xl mx-auto">
+                <div className="flex items-center justify-center mb-4">
+                  <img src={AnointaLogo} alt="Anointa" className="w-12 h-12 mr-3" />
+                  <h2 className="text-3xl font-bold text-black">Start your gospel journey</h2>
+                </div>
+                <p className="text-lg text-black/80 mb-6">
+                  Sign up for free to listen to unlimited gospel music, create playlists, and discover new artists.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-4 justify-center">
+                  <Button 
+                    size="lg" 
+                    className="bg-black text-white hover:bg-gray-900 px-8 font-semibold"
+                    onClick={handleAuthAction}
+                    data-testid="cta-signup-button"
+                  >
+                    <Headphones className="h-5 w-5 mr-2" />
+                    Sign up free
+                  </Button>
+                  <Link href="/subscribe">
+                    <Button 
+                      variant="outline" 
+                      size="lg" 
+                      className="border-black text-black hover:bg-black hover:text-white px-8 font-semibold"
+                    >
+                      <Crown className="h-5 w-5 mr-2" />
+                      Try Premium
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      </section>
-
-      {/* CTA Section */}
-      <section className="py-20 bg-gradient-to-br from-primary to-accent text-primary-foreground">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-playfair font-bold mb-6">
-            Start Your Gospel Music Journey Today
-          </h2>
-          <p className="text-lg sm:text-xl opacity-90 mb-8 max-w-2xl mx-auto">
-            Join thousands of believers who have found their perfect worship soundtrack. Begin with free streaming and upgrade whenever you're ready.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center items-center mb-8">
-            <Button
-              size="lg"
-              className="bg-secondary text-secondary-foreground hover:bg-secondary/90 px-8 py-4 text-lg font-semibold"
-              onClick={handleGetStarted}
-              data-testid="cta-start-free-button"
-            >
-              <Play className="h-5 w-5 mr-2" />
-              Start Free Today
-            </Button>
-            <Link href="/subscribe">
-              <Button
-                variant="outline"
-                size="lg"
-                className="bg-transparent border-2 border-primary-foreground text-primary-foreground hover:bg-primary-foreground hover:text-primary px-8 py-4 text-lg font-semibold"
-                data-testid="cta-try-premium-button"
-              >
-                <Crown className="h-5 w-5 mr-2" />
-                Try Premium
-              </Button>
-            </Link>
-          </div>
-          <div className="flex flex-wrap justify-center items-center space-x-8 text-sm opacity-75">
-            <div className="flex items-center mb-2">
-              <Check className="h-4 w-4 mr-2" />
-              <span>No credit card required</span>
-            </div>
-            <div className="flex items-center mb-2">
-              <Check className="h-4 w-4 mr-2" />
-              <span>Cancel anytime</span>
-            </div>
-            <div className="flex items-center mb-2">
-              <Check className="h-4 w-4 mr-2" />
-              <span>30-day guarantee</span>
-            </div>
-          </div>
-        </div>
-      </section>
+      </div>
 
       <AuthModal
         isOpen={authModalOpen}

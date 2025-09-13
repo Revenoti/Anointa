@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
+import AnointaLogo from '@assets/anointa-logo3_1757736495435.png';
 import { 
   Home, 
   Music, 
@@ -32,7 +33,16 @@ export function Navigation() {
         <div className="flex justify-between items-center h-16">
           <div className="flex items-center space-x-8">
             <Link href="/" className="flex-shrink-0" data-testid="logo-link">
-              <h1 className="text-2xl font-playfair font-bold gradient-gold">Anointa</h1>
+              <div className="flex items-center space-x-3 group">
+                <img 
+                  src={AnointaLogo} 
+                  alt="Anointa" 
+                  className="w-8 h-8 rounded-lg group-hover:scale-105 transition-transform"
+                />
+                <h1 className="text-2xl font-playfair font-bold gradient-gold group-hover:text-yellow-400 transition-colors">
+                  Anointa
+                </h1>
+              </div>
             </Link>
             
             {user && (
