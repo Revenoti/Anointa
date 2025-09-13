@@ -1,0 +1,475 @@
+import type { Express } from "express";
+import { createServer, type Server } from "http";
+import { storage } from "./storage";
+import { 
+  insertUserSchema, 
+  insertArtistSchema,
+  insertAlbumSchema,
+  insertTrackSchema, 
+  insertPlaylistSchema 
+} from "@shared/schema";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
+import multer from "multer";
+import Stripe from "stripe";
+
+if (!process.env.STRIPE_SECRET_KEY) {
+  throw new Error('Missing required Stripe secret: STRIPE_SECRET_KEY');
+}
+
+if (!process.env.SESSION_SECRET) {
+  throw new Error('Missing required session secret: SESSION_SECRET');
+}
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
+  apiVersion: "2023-10-16",
+});
+
+const JWT_SECRET = process.env.SESSION_SECRET;
+const upload = multer({ storage: multer.memoryStorage() });
+
+interface AuthRequest extends Request {
+  user?: any;
+}
+
+// Middleware to verify JWT token
+const authenticateToken = async (req: any, res: any, next: any) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+
+  if (!token) {
+    return res.sendStatus(401);
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    const user = await storage.getUser(decoded.userId);
+    if (!user) {
+      return res.sendStatus(401);
+    }
+    req.user = user;
+    next();
+  } catch (error) {
+    return res.sendStatus(403);
+  }
+};
+
+// Middleware to check if user is admin
+const requireAdmin = (req: any, res: any, next: any) => {
+  if (!req.user || req.user.email !== 'admin@anointa.com') {
+    return res.sendStatus(403);
+  }
+  next();
+};
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  
+  // Auth routes
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const userData = insertUserSchema.parse(req.body);
+      
+      // Check if user already exists
+      const existingUser = await storage.getUserByEmail(userData.email);
+      if (existingUser) {
+        return res.status(400).json({ message: "User already exists" });
+      }
+
+      // Hash password
+      const hashedPassword = await bcrypt.hash(userData.password, 10);
+      
+      const user = await storage.createUser({
+        ...userData,
+        password: hashedPassword,
+      });
+
+      // Generate JWT token
+      const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '7d' });
+
+      res.json({
+        user: { id: user.id, email: user.email, username: user.username, planType: user.planType },
+        token,
+      });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const { email, password } = req.body;
+      
+      const user = await storage.getUserByEmail(email);
+      if (!user) {
+        return res.status(401).json({ message: "Invalid credentials" });
+      }
+
+      const isValidPassword = await bcrypt.compare(password, user.password);
+      if (!isValidPassword) {
+        return res.status(401).json({ message: "Invalid credentials" });
+      }
+
+      // Generate JWT token
+      const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '7d' });
+
+      res.json({
+        user: { id: user.id, email: user.email, username: user.username, planType: user.planType },
+        token,
+      });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/auth/me", authenticateToken, async (req: any, res) => {
+    const user = req.user;
+    res.json({
+      id: user.id,
+      email: user.email,
+      username: user.username,
+      planType: user.planType,
+      downloadsUsed: user.downloadsUsed,
+    });
+  });
+
+  // Stripe subscription routes
+  app.post('/api/create-subscription', authenticateToken, async (req: any, res) => {
+    const user = req.user;
+
+    if (user.stripeSubscriptionId) {
+      const subscription = await stripe.subscriptions.retrieve(user.stripeSubscriptionId);
+      
+      if (subscription.latest_invoice && typeof subscription.latest_invoice === 'object') {
+        const paymentIntent = subscription.latest_invoice.payment_intent;
+        if (paymentIntent && typeof paymentIntent === 'object') {
+          return res.json({
+            subscriptionId: subscription.id,
+            clientSecret: paymentIntent.client_secret,
+          });
+        }
+      }
+    }
+
+    try {
+      let customerId = user.stripeCustomerId;
+      
+      if (!customerId) {
+        const customer = await stripe.customers.create({
+          email: user.email,
+          name: user.username,
+        });
+        customerId = customer.id;
+        await storage.updateStripeCustomerId(user.id, customerId);
+      }
+
+      const subscription = await stripe.subscriptions.create({
+        customer: customerId,
+        items: [{
+          price: process.env.STRIPE_PRICE_ID || 'price_1234567890', // This should be set in environment
+        }],
+        payment_behavior: 'default_incomplete',
+        expand: ['latest_invoice.payment_intent'],
+      });
+
+      await storage.updateUserStripeInfo(user.id, {
+        customerId: customerId,
+        subscriptionId: subscription.id
+      });
+
+      const paymentIntent = subscription.latest_invoice?.payment_intent;
+      res.json({
+        subscriptionId: subscription.id,
+        clientSecret: typeof paymentIntent === 'object' ? paymentIntent.client_secret : null,
+      });
+    } catch (error: any) {
+      return res.status(400).json({ error: { message: error.message } });
+    }
+  });
+
+  // Webhook for Stripe events
+  app.post('/api/stripe/webhook', async (req, res) => {
+    const sig = req.headers['stripe-signature'] as string;
+    let event: Stripe.Event;
+
+    try {
+      event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET!);
+    } catch (err: any) {
+      console.log(`Webhook signature verification failed.`, err.message);
+      return res.status(400).send(`Webhook Error: ${err.message}`);
+    }
+
+    // Handle the event
+    switch (event.type) {
+      case 'invoice.payment_succeeded':
+        const invoice = event.data.object as Stripe.Invoice;
+        if (invoice.subscription) {
+          // Reset download count for the billing period
+          const subscription = await stripe.subscriptions.retrieve(invoice.subscription as string);
+          if (subscription.customer) {
+            const customer = await stripe.customers.retrieve(subscription.customer as string);
+            if (customer && !customer.deleted && customer.email) {
+              const user = await storage.getUserByEmail(customer.email);
+              if (user) {
+                await storage.resetDownloadCount(user.id);
+              }
+            }
+          }
+        }
+        break;
+      case 'customer.subscription.deleted':
+        const subscription = event.data.object as Stripe.Subscription;
+        if (subscription.customer) {
+          const customer = await stripe.customers.retrieve(subscription.customer as string);
+          if (customer && !customer.deleted && customer.email) {
+            const user = await storage.getUserByEmail(customer.email);
+            if (user) {
+              await storage.updateUser(user.id, { 
+                planType: 'free',
+                stripeSubscriptionId: null 
+              });
+            }
+          }
+        }
+        break;
+      default:
+        console.log(`Unhandled event type ${event.type}`);
+    }
+
+    res.json({ received: true });
+  });
+
+  // Tracks routes
+  app.get("/api/tracks", async (req, res) => {
+    try {
+      const tracks = await storage.getTracks();
+      res.json(tracks);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/tracks/featured", async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 8;
+      const tracks = await storage.getFeaturedTracks(limit);
+      res.json(tracks);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/tracks/:id", async (req, res) => {
+    try {
+      const track = await storage.getTrack(req.params.id);
+      if (!track) {
+        return res.status(404).json({ message: "Track not found" });
+      }
+      res.json(track);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Download route for premium users
+  app.post("/api/tracks/:id/download", authenticateToken, async (req: any, res) => {
+    const user = req.user;
+    const trackId = req.params.id;
+
+    if (user.planType !== 'premium') {
+      return res.status(403).json({ message: "Premium subscription required" });
+    }
+
+    if (user.downloadsUsed >= 10) {
+      return res.status(403).json({ message: "Monthly download limit reached" });
+    }
+
+    try {
+      const track = await storage.getTrack(trackId);
+      if (!track) {
+        return res.status(404).json({ message: "Track not found" });
+      }
+
+      // Record the download
+      await storage.recordDownload({ userId: user.id, trackId });
+
+      // In a real implementation, you would generate a signed URL from Supabase Storage
+      // For now, we'll return the audio URL directly
+      res.json({ downloadUrl: track.audioUrl });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Stream tracking
+  app.post("/api/tracks/:id/stream", async (req, res) => {
+    try {
+      const { duration, isPreview, userId } = req.body;
+      const trackId = req.params.id;
+
+      await storage.recordStream({
+        userId: userId || null,
+        trackId,
+        duration,
+        isPreview: isPreview || false,
+      });
+
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Playlists routes
+  app.get("/api/playlists", authenticateToken, async (req: any, res) => {
+    try {
+      const playlists = await storage.getPlaylistsByUser(req.user.id);
+      res.json(playlists);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/playlists/:id", authenticateToken, async (req: any, res) => {
+    try {
+      const playlist = await storage.getPlaylist(req.params.id);
+      if (!playlist || playlist.userId !== req.user.id) {
+        return res.status(404).json({ message: "Playlist not found" });
+      }
+      res.json(playlist);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/playlists", authenticateToken, async (req: any, res) => {
+    try {
+      const playlistData = insertPlaylistSchema.parse({
+        ...req.body,
+        userId: req.user.id,
+      });
+      
+      const playlist = await storage.createPlaylist(playlistData);
+      res.json(playlist);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/playlists/:id/tracks", authenticateToken, async (req: any, res) => {
+    try {
+      const { trackId } = req.body;
+      const playlistId = req.params.id;
+
+      // Verify playlist ownership
+      const playlist = await storage.getPlaylist(playlistId);
+      if (!playlist || playlist.userId !== req.user.id) {
+        return res.status(404).json({ message: "Playlist not found" });
+      }
+
+      await storage.addTrackToPlaylist(playlistId, trackId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/playlists/:id/tracks/:trackId", authenticateToken, async (req: any, res) => {
+    try {
+      const { id: playlistId, trackId } = req.params;
+
+      // Verify playlist ownership
+      const playlist = await storage.getPlaylist(playlistId);
+      if (!playlist || playlist.userId !== req.user.id) {
+        return res.status(404).json({ message: "Playlist not found" });
+      }
+
+      await storage.removeTrackFromPlaylist(playlistId, trackId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Favorites routes
+  app.get("/api/favorites", authenticateToken, async (req: any, res) => {
+    try {
+      const favorites = await storage.getFavorites(req.user.id);
+      res.json(favorites);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/favorites", authenticateToken, async (req: any, res) => {
+    try {
+      const { trackId } = req.body;
+      await storage.addFavorite(req.user.id, trackId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/favorites/:trackId", authenticateToken, async (req: any, res) => {
+    try {
+      await storage.removeFavorite(req.user.id, req.params.trackId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Admin routes
+  app.get("/api/admin/analytics", authenticateToken, requireAdmin, async (req, res) => {
+    try {
+      const analytics = await storage.getAnalytics();
+      res.json(analytics);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/admin/artists", authenticateToken, requireAdmin, async (req, res) => {
+    try {
+      const artistData = insertArtistSchema.parse(req.body);
+      const artist = await storage.createArtist(artistData);
+      res.json(artist);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/admin/albums", authenticateToken, requireAdmin, async (req, res) => {
+    try {
+      const albumData = insertAlbumSchema.parse(req.body);
+      const album = await storage.createAlbum(albumData);
+      res.json(album);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/admin/tracks", authenticateToken, requireAdmin, upload.single('audio'), async (req, res) => {
+    try {
+      const trackData = insertTrackSchema.parse({
+        ...req.body,
+        duration: parseInt(req.body.duration),
+      });
+      
+      // In a real implementation, you would upload the file to Supabase Storage
+      // and get the URL. For now, we'll use a placeholder URL.
+      const audioUrl = req.file ? `/uploads/${req.file.originalname}` : req.body.audioUrl;
+      
+      const track = await storage.createTrack({
+        ...trackData,
+        audioUrl,
+      });
+      res.json(track);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  const httpServer = createServer(app);
+  return httpServer;
+}
