@@ -25,8 +25,9 @@ import {
   streams,
   downloads
 } from "@shared/schema";
-import { drizzle } from "drizzle-orm/neon-http";
-import { neon } from "@neondatabase/serverless";
+import { drizzle } from "drizzle-orm/node-postgres";
+import pg from "pg";
+const { Pool } = pg;
 import { eq, desc, and, sql, count } from "drizzle-orm";
 
 if (!process.env.DATABASE_URL) {
@@ -60,8 +61,29 @@ try {
 
 console.log('Using DATABASE_URL:', databaseUrl.replace(/:([^:@]+)@/, ':****@')); // Log with hidden password
 
-const connection = neon(databaseUrl);
-const db = drizzle(connection);
+const pool = new Pool({
+  connectionString: databaseUrl,
+  ssl: { rejectUnauthorized: false }
+});
+
+const db = drizzle(pool);
+
+// Add startup health check
+pool.connect()
+  .then(client => {
+    client.query('SELECT 1')
+      .then(() => {
+        console.log('✅ Database connection successful');
+        client.release();
+      })
+      .catch(err => {
+        console.error('❌ Database query failed:', err.message);
+        client.release();
+      });
+  })
+  .catch(err => {
+    console.error('❌ Database connection failed:', err.message);
+  });
 
 export interface IStorage {
   // Users
