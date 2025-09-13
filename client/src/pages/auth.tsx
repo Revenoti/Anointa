@@ -97,7 +97,7 @@ export default function Auth() {
 
     setIsLoading(true);
     try {
-      await register(registerData.username, registerData.email, registerData.password);
+      await register(registerData.email, registerData.username, registerData.password);
       toast({
         title: "Welcome to Anointa!",
         description: "Your account has been created successfully",

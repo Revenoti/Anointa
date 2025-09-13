@@ -23,7 +23,7 @@ if (!process.env.SESSION_SECRET) {
 }
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2023-10-16",
+  apiVersion: "2024-09-30.acacia",
 });
 
 const JWT_SECRET = process.env.SESSION_SECRET;
@@ -141,11 +141,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const subscription = await stripe.subscriptions.retrieve(user.stripeSubscriptionId);
       
       if (subscription.latest_invoice && typeof subscription.latest_invoice === 'object') {
-        const paymentIntent = subscription.latest_invoice.payment_intent;
-        if (paymentIntent && typeof paymentIntent === 'object') {
+        // Use confirmation_secret for new Stripe API
+        const confirmationSecret = (subscription.latest_invoice as any).confirmation_secret;
+        if (confirmationSecret) {
           return res.json({
             subscriptionId: subscription.id,
-            clientSecret: paymentIntent.client_secret,
+            clientSecret: confirmationSecret,
           });
         }
       }
@@ -169,7 +170,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           price: process.env.STRIPE_PRICE_ID || 'price_1234567890', // This should be set in environment
         }],
         payment_behavior: 'default_incomplete',
-        expand: ['latest_invoice.payment_intent'],
+        expand: ['latest_invoice.confirmation_secret'],
       });
 
       await storage.updateUserStripeInfo(user.id, {
@@ -177,10 +178,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         subscriptionId: subscription.id
       });
 
-      const paymentIntent = subscription.latest_invoice?.payment_intent;
+      // Use confirmation_secret for new Stripe API
+      const confirmationSecret = (subscription.latest_invoice as any)?.confirmation_secret;
       res.json({
         subscriptionId: subscription.id,
-        clientSecret: typeof paymentIntent === 'object' ? paymentIntent.client_secret : null,
+        clientSecret: confirmationSecret || null,
       });
     } catch (error: any) {
       return res.status(400).json({ error: { message: error.message } });
@@ -203,9 +205,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     switch (event.type) {
       case 'invoice.payment_succeeded':
         const invoice = event.data.object as Stripe.Invoice;
-        if (invoice.subscription) {
+        if ((invoice as any).subscription) {
           // Reset download count for the billing period
-          const subscription = await stripe.subscriptions.retrieve(invoice.subscription as string);
+          const subscription = await stripe.subscriptions.retrieve((invoice as any).subscription as string);
           if (subscription.customer) {
             const customer = await stripe.customers.retrieve(subscription.customer as string);
             if (customer && !customer.deleted && customer.email) {
