@@ -296,10 +296,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Track not found" });
       }
 
-      // Record the download first to enforce quota
-      await storage.recordDownload({ userId: user.id, trackId });
-
-      // Generate a signed URL for secure download
+      // Generate a signed URL for secure download first
       let downloadUrl: string;
       
       if (track.audioStoragePath) {
@@ -314,6 +311,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Fallback for external URLs (non-Supabase files)
         downloadUrl = track.audioUrl;
       }
+      
+      // Record the download only after successful URL generation
+      await storage.recordDownload({ userId: user.id, trackId });
       
       res.json({ downloadUrl });
     } catch (error: any) {
@@ -354,7 +354,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get preview URL for track (public, 20-second preview only)
+  // Stream preview of track (server-side proxy, 20-second limit enforced)
   app.get("/api/tracks/:id/preview", async (req, res) => {
     try {
       const trackId = req.params.id;
@@ -364,24 +364,57 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Track not found" });
       }
 
-      let streamUrl: string;
+      if (!track.audioStoragePath) {
+        return res.status(400).json({ message: "Preview not available for external files" });
+      }
+
+      // Create a temporary signed URL for server-side fetching only
+      const signedUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 300);
       
-      if (track.audioStoragePath) {
-        // Generate signed URL for preview streaming
-        try {
-          streamUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 300); // 5 minutes for preview
-        } catch (error) {
-          console.error('Failed to create preview URL:', error);
-          return res.status(500).json({ message: "Unable to generate preview URL" });
+      // Fetch the audio file from Supabase
+      const audioResponse = await fetch(signedUrl);
+      if (!audioResponse.ok) {
+        throw new Error('Failed to fetch audio file');
+      }
+
+      // Set appropriate headers for audio streaming
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Preview-Duration', '20'); // Hint for client
+      res.setHeader('Cache-Control', 'public, max-age=300'); // 5 minute cache
+      
+      // Calculate approximate byte range for 20 seconds (rough estimate: 320kbps = 40KB/sec * 20sec = 800KB)
+      const maxPreviewBytes = 800 * 1024; // 800KB approximation for 20 seconds
+      
+      if (!audioResponse.body) {
+        throw new Error('No audio data available');
+      }
+
+      // Stream only the first portion of the file
+      const reader = audioResponse.body.getReader();
+      let bytesRead = 0;
+      
+      try {
+        while (bytesRead < maxPreviewBytes) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          
+          const remainingBytes = maxPreviewBytes - bytesRead;
+          const chunkToSend = value.length <= remainingBytes ? value : value.slice(0, remainingBytes);
+          
+          res.write(chunkToSend);
+          bytesRead += chunkToSend.length;
+          
+          if (chunkToSend.length < value.length) break; // We've hit our limit
         }
-      } else {
-        // External URL, return directly
-        streamUrl = track.audioUrl;
+      } finally {
+        reader.releaseLock();
       }
       
-      res.json({ streamUrl, streamType: 'preview', maxDuration: 20, expiresIn: 300 });
+      res.end();
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      console.error('Preview streaming error:', error);
+      res.status(500).json({ message: "Unable to stream preview" });
     }
   });
 
