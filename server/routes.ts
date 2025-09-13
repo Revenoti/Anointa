@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import express from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { 
@@ -23,11 +24,73 @@ if (!process.env.SESSION_SECRET) {
 }
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2024-09-30.acacia",
+  apiVersion: "2024-06-20",
 });
 
 const JWT_SECRET = process.env.SESSION_SECRET;
 const upload = multer({ storage: multer.memoryStorage() });
+
+// Export webhook handler with raw body parsing (must be registered before JSON parsing)
+export const webhookHandler = [
+  express.raw({ type: 'application/json' }), 
+  async (req: any, res: any) => {
+    const sig = req.headers['stripe-signature'] as string;
+    let event: Stripe.Event;
+
+    try {
+      event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET!);
+    } catch (err: any) {
+      console.log(`Webhook signature verification failed.`, err.message);
+      return res.status(400).send(`Webhook Error: ${err.message}`);
+    }
+
+    // Handle the event
+    switch (event.type) {
+      case 'invoice.payment_succeeded':
+        const invoice = event.data.object as Stripe.Invoice;
+        if ((invoice as any).subscription) {
+          // Upgrade user to premium and reset download count
+          const subscription = await stripe.subscriptions.retrieve((invoice as any).subscription as string);
+          if (subscription.customer) {
+            const customer = await stripe.customers.retrieve(subscription.customer as string);
+            if (customer && !customer.deleted && customer.email) {
+              const user = await storage.getUserByEmail(customer.email);
+              if (user) {
+                // CRITICAL: Upgrade to premium plan
+                await storage.updateUser(user.id, { 
+                  planType: 'premium',
+                  stripeSubscriptionId: subscription.id
+                });
+                // Reset monthly download count
+                await storage.resetDownloadCount(user.id);
+                console.log(`User ${user.email} upgraded to premium with subscription ${subscription.id}`);
+              }
+            }
+          }
+        }
+        break;
+      case 'customer.subscription.deleted':
+        const subscription = event.data.object as Stripe.Subscription;
+        if (subscription.customer) {
+          const customer = await stripe.customers.retrieve(subscription.customer as string);
+          if (customer && !customer.deleted && customer.email) {
+            const user = await storage.getUserByEmail(customer.email);
+            if (user) {
+              await storage.updateUser(user.id, { 
+                planType: 'free',
+                stripeSubscriptionId: null 
+              });
+            }
+          }
+        }
+        break;
+      default:
+        console.log(`Unhandled event type ${event.type}`);
+    }
+
+    res.json({ received: true });
+  }
+];
 
 interface AuthRequest extends Request {
   user?: any;
@@ -138,15 +201,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const user = req.user;
 
     if (user.stripeSubscriptionId) {
-      const subscription = await stripe.subscriptions.retrieve(user.stripeSubscriptionId);
+      const subscription = await stripe.subscriptions.retrieve(user.stripeSubscriptionId, {
+        expand: ['latest_invoice.payment_intent']
+      });
       
-      if (subscription.latest_invoice && typeof subscription.latest_invoice === 'object') {
-        // Use confirmation_secret for new Stripe API
-        const confirmationSecret = (subscription.latest_invoice as any).confirmation_secret;
-        if (confirmationSecret) {
+      // If subscription is in any active state, prevent duplicate subscriptions
+      if (['active', 'trialing', 'past_due', 'unpaid'].includes(subscription.status)) {
+        return res.status(409).json({ 
+          error: { message: 'User already has an active subscription' },
+          subscriptionId: subscription.id,
+          status: subscription.status
+        });
+      }
+      
+      // If incomplete and has payment intent, return client secret to complete payment
+      if (subscription.status === 'incomplete' && subscription.latest_invoice && typeof subscription.latest_invoice === 'object') {
+        const paymentIntent = (subscription.latest_invoice as any).payment_intent;
+        if (paymentIntent && typeof paymentIntent === 'object') {
           return res.json({
             subscriptionId: subscription.id,
-            clientSecret: confirmationSecret,
+            clientSecret: paymentIntent.client_secret,
           });
         }
       }
@@ -170,7 +244,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           price: process.env.STRIPE_PRICE_ID || 'price_1234567890', // This should be set in environment
         }],
         payment_behavior: 'default_incomplete',
-        expand: ['latest_invoice.confirmation_secret'],
+        expand: ['latest_invoice.payment_intent'],
+        metadata: {
+          userId: user.id  // For reliable webhook mapping
+        }
       });
 
       await storage.updateUserStripeInfo(user.id, {
@@ -178,68 +255,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         subscriptionId: subscription.id
       });
 
-      // Use confirmation_secret for new Stripe API
-      const confirmationSecret = (subscription.latest_invoice as any)?.confirmation_secret;
+      // Use payment_intent.client_secret for Stripe API
+      const paymentIntent = (subscription.latest_invoice as any)?.payment_intent;
+      const clientSecret = paymentIntent && typeof paymentIntent === 'object' ? paymentIntent.client_secret : null;
       res.json({
         subscriptionId: subscription.id,
-        clientSecret: confirmationSecret || null,
+        clientSecret,
       });
     } catch (error: any) {
       return res.status(400).json({ error: { message: error.message } });
     }
   });
 
-  // Webhook for Stripe events
-  app.post('/api/stripe/webhook', async (req, res) => {
-    const sig = req.headers['stripe-signature'] as string;
-    let event: Stripe.Event;
+  // Note: Webhook is registered in server/index.ts before JSON parsing
 
-    try {
-      event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET!);
-    } catch (err: any) {
-      console.log(`Webhook signature verification failed.`, err.message);
-      return res.status(400).send(`Webhook Error: ${err.message}`);
-    }
-
-    // Handle the event
-    switch (event.type) {
-      case 'invoice.payment_succeeded':
-        const invoice = event.data.object as Stripe.Invoice;
-        if ((invoice as any).subscription) {
-          // Reset download count for the billing period
-          const subscription = await stripe.subscriptions.retrieve((invoice as any).subscription as string);
-          if (subscription.customer) {
-            const customer = await stripe.customers.retrieve(subscription.customer as string);
-            if (customer && !customer.deleted && customer.email) {
-              const user = await storage.getUserByEmail(customer.email);
-              if (user) {
-                await storage.resetDownloadCount(user.id);
-              }
-            }
-          }
-        }
-        break;
-      case 'customer.subscription.deleted':
-        const subscription = event.data.object as Stripe.Subscription;
-        if (subscription.customer) {
-          const customer = await stripe.customers.retrieve(subscription.customer as string);
-          if (customer && !customer.deleted && customer.email) {
-            const user = await storage.getUserByEmail(customer.email);
-            if (user) {
-              await storage.updateUser(user.id, { 
-                planType: 'free',
-                stripeSubscriptionId: null 
-              });
-            }
-          }
-        }
-        break;
-      default:
-        console.log(`Unhandled event type ${event.type}`);
-    }
-
-    res.json({ received: true });
-  });
 
   // Tracks routes
   app.get("/api/tracks", async (req, res) => {

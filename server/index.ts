@@ -3,6 +3,11 @@ import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 
 const app = express();
+
+// IMPORTANT: Webhook must be registered BEFORE express.json() to receive raw body
+import { webhookHandler } from "./routes";
+app.use('/api/stripe/webhook', webhookHandler);
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
