@@ -41,7 +41,8 @@ export const tracks = pgTable("tracks", {
   title: text("title").notNull(),
   artistId: varchar("artist_id").notNull().references(() => artists.id),
   albumId: varchar("album_id").references(() => albums.id),
-  audioUrl: text("audio_url").notNull(),
+  audioUrl: text("audio_url").notNull(), // Keep for backward compatibility with external URLs
+  audioStoragePath: text("audio_storage_path"), // Supabase storage path for secure files
   duration: integer("duration").notNull(), // in seconds
   genre: genreEnum("genre").notNull().default("contemporary"),
   isVisible: boolean("is_visible").notNull().default(true),

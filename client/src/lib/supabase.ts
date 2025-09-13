@@ -1,5 +1,12 @@
-// This would typically contain Supabase client configuration
-// For now, we'll use the backend API directly through fetch
+import { createClient } from '@supabase/supabase-js';
+
+// Client-side Supabase configuration
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+export const supabase = supabaseUrl && supabaseAnonKey 
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : null;
 
 export const API_BASE_URL = '';
 

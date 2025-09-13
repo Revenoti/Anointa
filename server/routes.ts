@@ -12,6 +12,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import multer from "multer";
 import Stripe from "stripe";
+import { uploadFile, createSignedDownloadUrl, STORAGE_BUCKETS } from "./supabase";
 
 if (!process.env.STRIPE_SECRET_KEY) {
   throw new Error('Missing required Stripe secret: STRIPE_SECRET_KEY');
@@ -292,9 +293,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Record the download
       await storage.recordDownload({ userId: user.id, trackId });
 
-      // In a real implementation, you would generate a signed URL from Supabase Storage
-      // For now, we'll return the audio URL directly
-      res.json({ downloadUrl: track.audioUrl });
+      // Generate a signed URL for secure download
+      let downloadUrl: string;
+      
+      if (track.audioStoragePath) {
+        // Use the stored storage path for secure signed URL
+        try {
+          downloadUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 3600); // 1 hour expiry
+        } catch (error) {
+          console.error('Failed to create signed URL:', error);
+          return res.status(500).json({ message: "Unable to generate download link" });
+        }
+      } else {
+        // Fallback for external URLs (non-Supabase files)
+        downloadUrl = track.audioUrl;
+      }
+      
+      res.json({ downloadUrl });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get streaming URL for track
+  app.get("/api/tracks/:id/stream", async (req, res) => {
+    try {
+      const trackId = req.params.id;
+      const track = await storage.getTrack(trackId);
+      
+      if (!track) {
+        return res.status(404).json({ message: "Track not found" });
+      }
+
+      let streamUrl: string;
+      
+      if (track.audioStoragePath) {
+        // Generate signed URL for streaming (shorter expiry for security)
+        try {
+          streamUrl = await createSignedDownloadUrl(STORAGE_BUCKETS.AUDIO, track.audioStoragePath, 1800); // 30 minutes
+        } catch (error) {
+          console.error('Failed to create streaming URL:', error);
+          return res.status(500).json({ message: "Unable to generate streaming URL" });
+        }
+      } else {
+        // External URL, return directly
+        streamUrl = track.audioUrl;
+      }
+      
+      res.json({ streamUrl });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -456,13 +502,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
         duration: parseInt(req.body.duration),
       });
       
-      // In a real implementation, you would upload the file to Supabase Storage
-      // and get the URL. For now, we'll use a placeholder URL.
-      const audioUrl = req.file ? `/uploads/${req.file.originalname}` : req.body.audioUrl;
+      let audioUrl: string;
+      let audioStoragePath: string | null = null;
+      
+      if (req.file) {
+        // Upload audio file to Supabase Storage
+        const fileName = `${Date.now()}-${req.file.originalname}`;
+        const filePath = `tracks/${fileName}`;
+        
+        // Store the file path, not the public URL
+        audioStoragePath = filePath;
+        
+        try {
+          await uploadFile(
+            STORAGE_BUCKETS.AUDIO,
+            filePath,
+            req.file.buffer,
+            { contentType: req.file.mimetype }
+          );
+          // Use a placeholder URL for audioUrl field
+          audioUrl = `supabase://${STORAGE_BUCKETS.AUDIO}/${filePath}`;
+        } catch (error) {
+          return res.status(500).json({ message: "Failed to upload audio file" });
+        }
+      } else if (req.body.audioUrl) {
+        audioUrl = req.body.audioUrl;
+      } else {
+        return res.status(400).json({ message: "Audio file or URL is required" });
+      }
       
       const track = await storage.createTrack({
         ...trackData,
         audioUrl,
+        audioStoragePath,
       });
       res.json(track);
     } catch (error: any) {

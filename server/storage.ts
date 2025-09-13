@@ -29,6 +29,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 const { Pool } = pg;
 import { eq, desc, and, sql, count } from "drizzle-orm";
+import { supabaseAdmin, uploadFile, createSignedDownloadUrl, STORAGE_BUCKETS, initializeStorageBuckets } from "./supabase";
 
 if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL must be set");
@@ -75,6 +76,12 @@ pool.connect()
       .then(() => {
         console.log('✅ Database connection successful');
         client.release();
+        // Initialize Supabase storage buckets
+        initializeStorageBuckets();
+        // Seed sample data
+        import('./seed-data').then(({ seedSampleData }) => {
+          seedSampleData();
+        });
       })
       .catch(err => {
         console.error('❌ Database query failed:', err.message);
@@ -253,6 +260,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
@@ -281,6 +289,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
@@ -311,6 +320,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
@@ -339,6 +349,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
@@ -367,6 +378,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
@@ -414,6 +426,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
@@ -493,6 +506,7 @@ export class DatabaseStorage implements IStorage {
         artistId: tracks.artistId,
         albumId: tracks.albumId,
         audioUrl: tracks.audioUrl,
+        audioStoragePath: tracks.audioStoragePath,
         duration: tracks.duration,
         genre: tracks.genre,
         isVisible: tracks.isVisible,
