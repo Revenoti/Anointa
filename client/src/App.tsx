@@ -1,4 +1,4 @@
-import { Switch, Route } from "wouter";
+import { Switch, Route, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -35,17 +35,25 @@ function Router() {
 }
 
 function App() {
+  const [location] = useLocation();
+  
+  // Pages that use the new dark streaming interface (no old navigation)
+  const darkStreamingPages = ['/', '/auth', '/dashboard', '/favorites', '/playlists', '/settings'];
+  const isDarkStreamingPage = darkStreamingPages.some(page => 
+    location === page || (page === '/playlists' && location.startsWith('/playlists/'))
+  );
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <AuthProvider>
           <AudioProvider>
-            <div className="min-h-screen bg-background">
-              <Navigation />
-              <main className="pb-24">
+            <div className="min-h-screen bg-black">
+              {!isDarkStreamingPage && <Navigation />}
+              <main className={isDarkStreamingPage ? "" : "pb-24"}>
                 <Router />
               </main>
-              <AudioPlayer />
+              {!isDarkStreamingPage && <AudioPlayer />}
             </div>
             <Toaster />
           </AudioProvider>
